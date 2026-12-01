@@ -1,0 +1,91 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+test('action mode recovers a bad save and accepts Nera’s quest through keyboard movement', async()=>{
+ const saveKey='quiet-meridian-first-person-v1', elements=new Map(), listeners={};
+ const memory=new Map([[saveKey,'{broken']]);
+ const frames=[], draw=[];
+ const context={canvas:{width:1100,height:680}};
+ for(const name of ['arc','beginPath','closePath','fill','fillRect','fillText','lineTo','moveTo','restore','rotate','save','stroke','strokeRect','translate'])context[name]=(...args)=>{
+  assert.ok(args.filter(v=>typeof v==='number').every(Number.isFinite), name+' uses finite coordinates');
+  draw.push([name,...args]);
+ };
+ context.createLinearGradient=(...args)=>{
+  assert.ok(args.every(Number.isFinite));
+  return {addColorStop(at,color){assert.ok(at>=0&&at<=1);assert.equal(typeof color,'string');}};
+ };
+ const el=id=>{
+  if(!elements.has(id))elements.set(id,{innerHTML:'',open:false,
+   handlers:{},addEventListener(type,handler){this.handlers[type]=handler;}, showModal(){this.open=true;},close(){this.open=false;},
+   focus(){this.focusCount=(this.focusCount??0)+1;},remove(){this.removed=true;},
+   getContext(kind){assert.equal(kind,'2d');return context;},requestPointerLock(){return Promise.reject(Error('unavailable in fixture'));},
+  });
+  return elements.get(id);
+ };
+ let booted;
+ const ready=new Promise(resolve=>{booted=resolve;});
+ const fake={
+  location:{search:''},
+  localStorage:{getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v)},
+  document:{querySelector:s=>s==='#app'?el('app'):null,getElementById:el,addEventListener(){}},
+  window:{addEventListener:(k,f)=>{listeners[k]=f;}},
+  requestAnimationFrame(fn){frames.push(fn);booted();return frames.length;},
+ };
+ const old=Object.fromEntries(Object.keys(fake).map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
+ for(const [k,v] of Object.entries(fake))Object.defineProperty(globalThis,k,{configurable:true,value:v});
+ try{
+  await import('../../../src/main.ts');
+  await ready;
+  assert.match(el('app').innerHTML,/Enter the valley/);
+  assert.match(el('save-state').textContent,/Unreadable action save ignored/);
+  el('journal').onclick();assert.equal(el('action-dialog').open,false);
+  el('begin').onclick();await Promise.resolve();
+  assert.equal(el('launch').removed,true);
+  assert.match(el('notice').textContent,/Mouse capture unavailable/);
+  assert.match(el('save-state').textContent,/Action journey saved/);
+  assert.equal(frames.length,1);
+  frames.shift()(125);
+  assert.equal(frames.length,1,'render schedules the next frame');
+  assert.ok(draw.some(([name,x,y,w,h])=>name==='fillRect'&&x===0&&y===0&&w===1100&&h===680),'background fills the canvas');
+  assert.ok(draw.filter(([name])=>name==='lineTo').length>10,'scene projects real polygons');
+  assert.ok(draw.some(([name,label])=>name==='fillText'&&label==='◆'),'objective compass marker is drawn');
+  assert.match(el('objective').textContent,/Nera/);
+  assert.match(el('location').textContent,/BELLWETHER VALLEY/);
+  const begun=JSON.parse(memory.get(saveKey));
+  assert.ok(begun.hp>0);
+  el('journal').onclick();assert.equal(el('action-dialog').open,true);
+  assert.match(el('action-dialog-content').innerHTML,/Journal &amp; skills/);
+  assert.match(el('action-dialog-content').innerHTML,/Athletics/);
+  const focused=el('action-view').focusCount;
+  el('dismiss').onclick();assert.equal(el('action-dialog').open,false);
+  assert.equal(el('action-view').focusCount,focused+1);
+  const resumed=JSON.parse(memory.get(saveKey));
+  for(const field of ['quest','hp','x','z'])assert.equal(resumed[field],begun[field]);
+  const key=(name,down=true)=>{
+   let handled=false;listeners[down?'keydown':'keyup']({key:name,preventDefault(){handled=true;}});
+   if(down)assert.ok(handled);
+  };
+  key(' ');
+  assert.equal(el('action-dialog').open,false,'Nera is out of reach initially');
+  key(' ',false);
+  key('w');
+  for(let time=175;time<=925&&!el('objective').textContent.includes('Space: Nera');time+=50)frames.shift()(time);
+  key('w',false);
+  assert.match(el('objective').textContent,/Space: Nera/);
+  key(' ');
+  assert.equal(el('action-dialog').open,true);
+  assert.match(el('action-dialog-content').innerHTML,/I will recover the ember/);
+  function choose(choice){el('action-dialog').handlers.click({target:{closest:()=>({dataset:{choice}})}});}
+  choose('accept');
+  assert.equal(JSON.parse(memory.get(saveKey)).quest,1);
+  assert.match(el('action-dialog-content').innerHTML,/Mere Shrine lies north/);
+  choose('close');
+  assert.equal(el('action-dialog').open,false);
+  assert.ok(JSON.parse(memory.get(saveKey)).z<resumed.z);
+  key('2');key('2',false);
+  frames.shift()(1050);
+  assert.match(el('objective').textContent,/Mere Shrine/);
+  assert.match(el('equipped').textContent,/Mending/);
+  listeners.blur(); assert.match(el('action-dialog-content').innerHTML,/The valley waits/);
+  assert.equal(el('action-dialog').open,true);
+ }finally{for(const [k,d] of Object.entries(old))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k];}
+});
