@@ -66,9 +66,9 @@ if (out) {
   try {
     const rawDir = path.join(dir, 'raw');
     fs.mkdirSync(rawDir);
-    const tests = ['src/domain.test.ts', 'src/action-domain.test.ts', ...['entry', 'classic', 'combat', 'victory'].map(name => `tools/coverage/tests/${name}.node.mjs`)];
+    const tests = ['src/domain.test.ts', 'src/action-domain.test.ts', ...['entry', 'classic', 'combat', 'victory', 'essentials'].map(name => `tools/coverage/tests/${name}.node.mjs`)];
     for (const test of tests) fs.accessSync(new URL(test, root), fs.constants.R_OK);
-    const run = spawnSync(process.execPath, ['--import', fileURLToPath(import.meta.url), '--test', ...tests],
+    const run = spawnSync(process.execPath, ['--import', import.meta.url, '--test', ...tests],
       { cwd: root, stdio: 'inherit', env: { ...process.env, QUIET_MERIDIAN_COVERAGE_DIR: rawDir } });
     if (run.error) throw run.error;
     if (run.status !== 0) throw new Error('QUIET_MERIDIAN tests failed.');
