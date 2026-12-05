@@ -212,5 +212,47 @@ test('classic atlas resumes a saved journey and releases dawn after the observat
   assert.equal(el('sound').textContent,'Sound off');
   assert.equal(schedules.size,0);
   assert.equal(audio[0].state,'suspended');
+  el('close').onclick();
+  // The landmark route can be paused without taking an extra step, then restarted.
+  const trader=sites.find(x=>x.id==='trader');
+  const clickData=dataset=>el('app').handlers.click({target:{closest:()=>({dataset})}});
+  const beforeRoute=restore(memory.get(key));
+  clickData({walk:'trader'});
+  assert.match(el('coordinate').textContent,/Walking/);
+  frame(600);
+  const firstStep=restore(memory.get(key));
+  assert.equal(Math.abs(firstStep.x-beforeRoute.x)+Math.abs(firstStep.y-beforeRoute.y),1);
+  el('pause').onclick();
+  frame(800);
+  assert.deepEqual(restore(memory.get(key)),firstStep);
+  clickData({walk:'trader'});
+  assert.doesNotMatch(el('coordinate').textContent,/Walking/);
+  action('resume');
+  clickData({walk:'trader'});
+  for(let t=1000;t<=10000 && !el('dialog').open;t+=100)frame(t);
+  assert.ok(el('dialog').open,'finish the route at a nearby landmark or encounter');
+  if(restore(memory.get(key)).fight){winBattle();walkTo(trader);el('interact').onclick();}
+  assert.match(el('dialog-content').innerHTML,/Orin, the provisioner/);
+  const purse=restore(memory.get(key));
+  action('weapon');
+  const equipped=restore(memory.get(key));
+  assert.equal(equipped.coins,purse.coins-24);
+  assert.equal(equipped.weapon,true);
+  assert.match(el('dialog-content').innerHTML,/Dawnglass equipped/);
+  action('weapon',true);
+  assert.equal(restore(memory.get(key)).coins,equipped.coins);
+  el('close').onclick();
+  el('pack').onclick();
+  assert.match(el('dialog-content').innerHTML,/Dawnglass \(\+6 damage\)/);
+  el('close').onclick();
+  const saved=memory.get(key);
+  el('new').onclick();
+  assert.match(el('dialog-content').innerHTML,/replaces the saved journey/);
+  el('close').onclick();
+  assert.equal(memory.get(key),saved);
+  el('new').onclick();
+  action('reset');
+  assert.deepEqual(restore(memory.get(key)),fresh());
+  assert.equal(el('dialog').open,false);
  }finally{for(const [k,d] of Object.entries(before))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k];}
 });
