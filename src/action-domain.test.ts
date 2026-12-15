@@ -8,7 +8,7 @@ test('continuous movement follows the camera and diagonal input is normalized', 
     assert.ok(straight.z < 14 && straight.z > 13);
     assert.ok(Math.abs(Math.hypot(diagonal.x, diagonal.z - 14) - Math.hypot(straight.x, straight.z - 14)) < 0.001);
 });
-import { attack, cast, canStand, choose, dialogueFor, focusPlace, restoreAction, angleTo, recover, worldSolids } from './action-domain';
+import { attack, cast, canStand, choose, dialogueFor, focusPlace, restoreAction, angleTo, recover, worldSolids, jump } from './action-domain';
 function face(s: ReturnType<typeof freshAction>, x: number, z: number) { s.yaw = angleTo(s, x, z); s.pitch = 0; }
 const idle = { forward: 0, strafe: 0 };
 function seconds(s: ReturnType<typeof freshAction>, n: number, block = false) { for (let i = 0; i < n * 50; i++)
@@ -288,4 +288,125 @@ test('older action saves gain default Sneak values and new saves retain trained 
  const loaded=restoreAction(JSON.stringify(old))!;assert.equal(loaded.skills.Sneak,25);assert.equal(loaded.practice.Sneak,0);
  s.skills.Sneak=40;s.practice.Sneak=1.5;const current=restoreAction(JSON.stringify(s))!;assert.equal(current.skills.Sneak,40);assert.equal(current.practice.Sneak,1.5);
  for(const n of [-1,101,25.5]){s.skills.Sneak=n;assert.equal(restoreAction(JSON.stringify(s)),undefined);}
+});
+
+test('action save rejects invalid types, out-of-range fields and malformed enemy records', () => {
+    const valid = freshAction();
+    assert.ok(restoreAction(JSON.stringify(valid)));
+    const malformed: [string, unknown][] = [
+        ['version', 2], ['x', '0'], ['quest', 1.5], ['quest', -1], ['quest', 6],
+        ['level', 0], ['level', 51], ['level', 1.5], ['coins', -1], ['coins', 100001],
+        ['potions', -1], ['potions', 1001], ['gains', -1], ['gains', 1001],
+        ['ready', 1], ['hp', -1], ['hp', 101], ['mana', -1], ['mana', 81],
+        ['fatigue', -1], ['fatigue', 101], ['pitch', 0.91], ['x', 17], ['z', 23],
+        ['skills', null], ['skills', 1], ['skills', []], ['practice', []],
+        ...([null, '25', -1, 24, 25.5, 101].map(value => ['skills', {...valid.skills, Blade: value}]) as [string, unknown][]),
+        ['enemies', null], ['enemies', []],
+        ...([null, 1, {...valid.enemies[0], id: 'unknown'},
+            ...['54', -1, 1000].map(hp => ({...valid.enemies[0], hp}))].map(enemy =>
+            ['enemies', [enemy, ...valid.enemies.slice(1)]]) as [string, unknown][]),
+    ];
+    for (const [field, value] of malformed) {
+        assert.equal(restoreAction(JSON.stringify({...valid, [field]: value})), undefined, field + ': ' + JSON.stringify(value));
+    }
+    for (const raw of ['null', '[]', '1', '{']) assert.equal(restoreAction(raw), undefined, raw);
+    assert.equal(restoreAction(JSON.stringify({...valid, hp: 0, dead: false}))?.dead, true);
+});
+
+test('failed spells cost nothing; a downward projectile ends on the ground without gaining skill', () => {
+    const s = freshAction();
+    s.mana = 13;
+    cast(s);
+    assert.equal(s.mana, 13);
+    assert.equal(s.castCooldown, 0);
+    assert.equal(s.bolts.length, 0);
+    assert.match(s.log[0], /Not enough magicka/);
+    s.mana = 80;
+    s.spell = 'heal';
+    cast(s);
+    assert.equal(s.mana, 80);
+    assert.equal(s.castCooldown, 0);
+    assert.match(s.log[0], /already full/);
+    s.spell = 'fire';
+    s.pitch = -0.8;
+    cast(s);
+    assert.equal(s.bolts.length, 1);
+    seconds(s, 0.25);
+    assert.equal(s.bolts.length, 0);
+    assert.equal(s.practice.Destruction, 0);
+});
+
+test('jump rises and lands, a resting clock stays still and a fallen traveler cannot move', () => {
+    const s = freshAction();
+    jump(s);
+    seconds(s, 0.2);
+    assert.ok(s.y > 0 && s.vy > 0);
+    seconds(s, 1);
+    assert.equal(s.y, 0);
+    assert.equal(s.vy, 0);
+    const before = structuredClone(s);
+    tickAction(s, {...idle, run: true}, -1);
+    assert.deepEqual(s, before);
+    s.dead = true;
+    const fallen = structuredClone(s);
+    tickAction(s, {forward: 1, strafe: 1, run: true}, 1);
+    assert.deepEqual(s, fallen);
+});
+
+
+test('running trains Athletics and opens a rest prompt on the tenth gain', () => {
+    const walking = freshAction();
+    const running = freshAction();
+    walking.gains = running.gains = 9;
+    running.practice.Athletics = 17.9;
+    tickAction(walking, {forward: 1, strafe: 0}, 0.2);
+    tickAction(running, {forward: 1, strafe: 0, run: true}, 0.2);
+    assert.ok(running.z < walking.z);
+    assert.equal(walking.gains, 9);
+    assert.equal(running.gains, 10);
+    assert.match(running.log[0], /Rest in the Copper Eave/);
+    practice(running, 'Athletics', 18);
+    assert.equal(running.gains, 11);
+});
+
+test('failed aim and recovery are harmless, while trained stealth increases an equipped surprise strike', () => {
+    const s = freshAction();
+    const initial = structuredClone(s);
+    recover(s);
+    commandAction(s, {type: 'aim', yawDelta: Infinity, pitchDelta: 0});
+    commandAction(s, {type: 'aim', yawDelta: 1, pitchDelta: Number.NaN});
+    assert.deepEqual(s, initial);
+    s.dead = true;
+    commandAction(s, {type: 'toggle-ready'});
+    cast(s);
+    assert.equal(s.ready, true);
+    assert.equal(s.bolts.length, 0);
+    const trained = freshAction(), novice = freshAction();
+    for (const t of [trained, novice]) {
+        t.x = 0; t.z = -16; t.gateOpen = true;
+        t.sneak = true;
+        t.enemies.filter(e => !e.boss).forEach(e => {e.hp = 0;});
+        face(t, 0, -17.5);
+    }
+    trained.skills.Sneak = 50;
+    trained.weapon = true;
+    attack(novice);
+    attack(trained);
+    assert.match(novice.log[0], /Sneak attack ×4: 72 damage/);
+    assert.match(trained.log[0], /Sneak attack ×6: 130 damage/);
+    assert.equal(trained.enemies.find(e => e.boss)?.hp, 0);
+});
+
+test('shrine and sealed gate distinguish visiting early, attunement and returning after opening', () => {
+    const s = freshAction();
+    s.z = 0; face(s, 0, -2);
+    assert.match(dialogueFor(s, 'shrine')?.body ?? '', /empty shrine/);
+    assert.deepEqual(dialogueFor(s, 'shrine')?.options, []);
+    s.z = -8; face(s, 0, -10.6);
+    assert.match(dialogueFor(s, 'gate')?.body ?? '', /gate is sealed/);
+    assert.equal(choose(s, 'gate', 'open'), false);
+    s.quest = 3;
+    assert.equal(choose(s, 'gate', 'open'), true);
+    assert.match(dialogueFor(s, 'gate')?.body ?? '', /stands open/);
+    assert.deepEqual(dialogueFor(s, 'gate')?.options, []);
 });

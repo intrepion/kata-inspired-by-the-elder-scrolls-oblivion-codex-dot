@@ -60,3 +60,21 @@ test('guardian chamber rejects an unattuned traveler without starting combat',()
 test('equipped armor reduces damage and healing consumes exactly one draught',()=>{
  const s=fresh();walk(s,7,3);act(s,'cache');walk(s,3,9);act(s,'armor');walk(s,13,6);act(s,'guard');assert.equal(s.hp,58);act(s,'potion');assert.equal(s.potions,2);assert.equal(s.hp,55); // healed to 60, then a five-point reply
 });
+
+test('an unreachable destination gives no route; corrupted logs are not restored',()=>{
+ const s=fresh();
+ assert.deepEqual(path(s,12,10),[]);
+ for(const log of [null,[1],['x'.repeat(301)],Array(7).fill('notice')]){
+  assert.equal(restore(JSON.stringify({...s,log})),null);
+ }
+});
+
+test('travel, talents and consumables respect the spellbook and combat state',()=>{
+ const s=fresh();
+ act(s,'blade');assert.equal(s.blade,0);
+ s.talents=2;
+ act(s,'blade');act(s,'spell');assert.deepEqual([s.blade,s.spell,s.talents],[1,1,0]);
+ s.hp=10;act(s,'potion');assert.equal(s.hp,42);assert.equal(s.potions,2);
+ s.dead=true;s.hp=0;act(s,'buy');assert.equal(s.dead,true);assert.equal(s.coins,18);
+ act(s,'recover');assert.equal(s.hp,maxHp(s));assert.equal(s.dead,false);
+});
