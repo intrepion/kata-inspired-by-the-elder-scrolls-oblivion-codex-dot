@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {freshAction,restoreAction} from '../../../src/action-domain.ts';
 test('action encounter survives interruptions and wins through a charged strike and Starfire', async()=>{
  const saveKey='quiet-meridian-first-person-v1', elements=new Map(), listeners={};
- const saved={...freshAction(),x:-3,z:-3.5,hp:70,quest:1};
+ const saved={...freshAction(),x:-3,z:-3.5,hp:70,quest:1,cache:true};
  const encoded=JSON.stringify(saved);
  assert.equal(restoreAction(encoded)?.z,saved.z);
  const memory=new Map([[saveKey,encoded]]);
@@ -73,6 +73,7 @@ test('action encounter survives interruptions and wins through a charged strike 
   key('1',false);
   key('c');
   key('c',false);
+  frame();
   advanceUntil(()=>notice().includes('Starfire hits'),'projectile hits the target');
   const focus=el('action-view').focusCount;
   el('journal').onclick();
